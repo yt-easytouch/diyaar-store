@@ -31,6 +31,17 @@ export function setStatusBarTheme(dark: boolean) {
   if (platform === "android") safe(() => StatusBar.setOverlaysWebView({ overlay: true }));
 }
 
+/** "1.0 (1)" from the installed app on a device, or the package.json version in the browser. */
+export async function getAppVersion(): Promise<string> {
+  if (!isNative) return __APP_VERSION__;
+  try {
+    const { version, build } = await App.getInfo();
+    return `${version} (${build})`;
+  } catch {
+    return __APP_VERSION__;
+  }
+}
+
 export function hideSplash() {
   safe(() => SplashScreen.hide({ fadeOutDuration: 250 }));
 }
@@ -76,4 +87,12 @@ export function initNativeShell() {
     root.classList.remove("kb-open");
     root.style.setProperty("--kb", "0px");
   });
+
+  // Screens scroll inside their own page, never the window. iOS still scrolls the window up to
+  // reveal a focused field, which pushes the navbar off screen, so keep it at the top.
+  if (platform === "ios") {
+    window.addEventListener("scroll", () => {
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+    });
+  }
 }

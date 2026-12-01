@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: "so.diyaar.store",
-  appName: "Diyaar Store",
+  appId: "so.diyaar.business",
+  appName: "Diyaar Business",
   webDir: "dist",
   server: {
     iosScheme: "https",
@@ -20,7 +20,7 @@ const config: CapacitorConfig = {
     SplashScreen: {
       launchShowDuration: 1200,
       launchAutoHide: false,
-      backgroundColor: "#BEFF00",
+      backgroundColor: "#00231F",
       showSpinner: false,
       androidScaleType: "CENTER_CROP",
       splashFullScreen: true,

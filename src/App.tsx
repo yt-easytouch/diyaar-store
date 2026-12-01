@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "next-themes";
@@ -6,26 +7,14 @@ import { BellRing, CheckCircle2, Info, Loader2, XCircle } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
-import { AppLayout } from "@/layouts/AppLayout";
 import LoginPage from "@/pages/Login";
-import { hideSplash, isNative, setStatusBarTheme } from "@/lib/native";
-import { useMediaQuery } from "@/hooks/use-media";
+import OnboardingPage from "@/pages/Onboarding";
+import { markOnboardingSeen, onboardingSeen } from "@/lib/prefs";
+import { LaunchScreen } from "@/components/shared/LaunchScreen";
+import { NoInternet } from "@/components/shared/NoInternet";
+import { hideSplash, setStatusBarTheme } from "@/lib/native";
+import { useOnline } from "@/lib/network";
 
-const Dashboard = lazy(() => import("@/pages/Dashboard"));
-const Orders = lazy(() => import("@/pages/Orders"));
-const Products = lazy(() => import("@/pages/Products"));
-const Categories = lazy(() => import("@/pages/Categories"));
-const Earnings = lazy(() => import("@/pages/Earnings"));
-const Reports = lazy(() => import("@/pages/Reports"));
-const Reviews = lazy(() => import("@/pages/Reviews"));
-const Promotions = lazy(() => import("@/pages/Promotions"));
-const StoreProfile = lazy(() => import("@/pages/StoreProfile"));
-const Hours = lazy(() => import("@/pages/Hours"));
-const Team = lazy(() => import("@/pages/Team"));
-const Notifications = lazy(() => import("@/pages/Notifications"));
-const Support = lazy(() => import("@/pages/Support"));
-const Settings = lazy(() => import("@/pages/Settings"));
-const NotFound = lazy(() => import("@/pages/NotFound"));
 const MobileApp = lazy(() => import("@/mobile/MobileApp"));
 
 const queryClient = new QueryClient({
@@ -43,12 +32,9 @@ function FullScreenLoader() {
 }
 
 /**
- * Toasts: on phones a small floating pill (like iOS notifications) with room
- * below the notch; on larger screens the regular card toasts.
+ * Toasts: a small floating pill (like iOS notifications) with room below the notch.
  */
 function AppToaster() {
-  const phone = useMediaQuery("(max-width: 767px)") || isNative;
-  if (!phone) return <Toaster position="top-center" richColors closeButton />;
   return (
     <Toaster
       position="top-center"
@@ -71,7 +57,7 @@ function AppToaster() {
           title: "text-[14px] font-semibold leading-tight text-[#1c1c1e] dark:text-white",
           description: "mt-0.5 text-[12px] leading-tight text-black/55 dark:text-white/60",
           icon: "flex h-[18px] w-[18px] shrink-0 items-center justify-center",
-          actionButton: "ml-auto shrink-0 rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-white",
+          actionButton: "ml-auto shrink-0 rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground",
         },
       }}
     />
@@ -80,53 +66,69 @@ function AppToaster() {
 
 /** Keeps native chrome (splash, status bar) in sync with the app. */
 function NativeBridge() {
-  const { status } = useAuth();
   const { resolvedTheme } = useTheme();
+  // The animated launch screen looks the same as the native splash, so hand over straight away.
   useEffect(() => {
-    if (status !== "loading") hideSplash();
-  }, [status]);
+    hideSplash();
+  }, []);
   useEffect(() => {
     setStatusBarTheme(resolvedTheme === "dark");
   }, [resolvedTheme]);
   return null;
 }
 
-function DesktopRoutes() {
+/** Plays the animated logo while the session is restored, for at least one full loop. */
+const LAUNCH_MIN_MS = 1800;
+
+function Launch() {
+  const { status } = useAuth();
+  const [played, setPlayed] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setPlayed(true), LAUNCH_MIN_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const show = !played || status === "loading";
+  // White status-bar icons: the launch screen and the first screen after it (Home, Login or Onboarding) are all dark.
+  // Each screen restores the app's own colour when it's left.
+  useEffect(() => {
+    setStatusBarTheme(true);
+  }, [show]);
+  return <AnimatePresence>{show && <LaunchScreen key="launch" />}</AnimatePresence>;
+}
+
+/** Covers everything (login included) while the phone has no internet; lifts itself when it's back. */
+function OfflinePage() {
+  const online = useOnline();
+  if (online) return null;
   return (
-    <Routes>
-      <Route element={<AppLayout />}>
-        <Route index element={<Dashboard />} />
-        <Route path="orders" element={<Orders />} />
-        <Route path="products" element={<Products />} />
-        <Route path="categories" element={<Categories />} />
-        <Route path="earnings" element={<Earnings />} />
-        <Route path="reports" element={<Reports />} />
-        <Route path="reviews" element={<Reviews />} />
-        <Route path="promotions" element={<Promotions />} />
-        <Route path="store" element={<StoreProfile />} />
-        <Route path="hours" element={<Hours />} />
-        <Route path="team" element={<Team />} />
-        <Route path="notifications" element={<Notifications />} />
-        <Route path="support" element={<Support />} />
-        <Route path="settings" element={<Settings />} />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#f7f9f9] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] dark:bg-black">
+      {/* React Query refetches on its own when the connection returns; the button just checks again. */}
+      <NoInternet onRetry={() => (navigator.onLine ? queryClient.refetchQueries() : undefined)} />
+    </div>
   );
 }
 
 function ProtectedRoutes() {
   const { status } = useAuth();
-  // Phones and the native app get the mobile UI; tablets and desktops get the web layout.
-  const phone = useMediaQuery("(max-width: 767px)") || isNative;
   if (status === "loading") return <FullScreenLoader />;
   if (status === "signed-out") return <Navigate to="/login" replace />;
-  return phone ? <MobileApp /> : <DesktopRoutes />;
+  return <MobileApp />;
 }
 
 function PublicOnly() {
   const { status } = useAuth();
+  // The introduction shows once per phone, before the first sign-in.
+  const [onboarded, setOnboarded] = useState(onboardingSeen);
   if (status === "signed-in") return <Navigate to="/" replace />;
+  if (!onboarded)
+    return (
+      <OnboardingPage
+        onDone={() => {
+          markOnboardingSeen();
+          setOnboarded(true);
+        }}
+      />
+    );
   return <LoginPage />;
 }
 
@@ -138,6 +140,7 @@ export default function App() {
           <BrowserRouter>
             <AuthProvider>
               <NativeBridge />
+              <Launch />
               <Suspense fallback={<FullScreenLoader />}>
                 <Routes>
                   <Route path="/login" element={<PublicOnly />} />
@@ -147,6 +150,7 @@ export default function App() {
             </AuthProvider>
           </BrowserRouter>
           <AppToaster />
+          <OfflinePage />
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

@@ -1,73 +1,77 @@
-import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { Bike, Clock, CreditCard, Flame, MapPin, MapPinOff, MessageSquare, PackageX, Phone, Store, User, UserPlus, type LucideIcon } from "lucide-react";
-import { ActionsGroup, ActionsLabel, BlockTitle, Button, List, ListItem, Toolbar } from "konsta/react";
+import { Bike, CreditCard, MapPin, MessageSquare, Phone, Store, User } from "lucide-react";
+import { BlockTitle, Button, List, ListItem, Toolbar } from "konsta/react";
 import { StatusBadge, statusLabel } from "@/components/shared/StatusBadge";
 import { useOrder, useUpdateOrderStatus } from "@/hooks/queries";
 import type { Order, OrderStatus } from "@/api";
 import { formatDateTime, formatMoney, formatTime } from "@/lib/format";
 import { haptic } from "@/lib/native";
 import { cn } from "@/lib/utils";
-import { AssignDriverSheet } from "../AssignDriverSheet";
-import { ActionItem, Actions, ErrorBlock, IconTile, Loading, Screen } from "../ui";
+import { ErrorBlock, IconTile, BRAND_BUTTON, Loading, Screen } from "../ui";
 
-const REASONS: Array<[string, LucideIcon]> = [
-  ["Item out of stock", PackageX],
-  ["Kitchen too busy", Flame],
-  ["Closing soon", Clock],
-  ["Delivery area too far", MapPinOff],
-];
 const PAYMENT: Record<Order["payment_method"], string> = { cash: "Cash on delivery", card: "Card", wallet: "Diyaar wallet", mobile_money: "Mobile money (EVC)" };
 const isPickup = (o: Order) => o.delivery_type.includes("pickup");
 
-/** iOS-style action sheet with reject reasons. */
-export function RejectSheet({ order, onClose }: { order: Order | null; onClose: () => void }) {
-  const update = useUpdateOrderStatus();
-  return (
-    <Actions opened={!!order} onBackdropClick={onClose}>
-      <ActionsGroup>
-        <ActionsLabel>Why are you rejecting {order?.name}? The customer will be refunded.</ActionsLabel>
-        {REASONS.map(([r, icon]) => (
-          <ActionItem
-            key={r}
-            icon={icon}
-            danger
-            onClick={() => {
-              haptic.warning();
-              if (order) update.mutate({ id: order.name, status: "rejected", reason: r });
-              onClose();
-            }}
-          >
-            {r}
-          </ActionItem>
-        ))}
-      </ActionsGroup>
-    </Actions>
-  );
+interface Step {
+  label: string;
+  /** When it happened; empty for steps still to come. */
+  time?: string;
+  /** Who did it: customer, store, or the driver's name. */
+  who: string;
+  done: boolean;
 }
 
-function ActionBar({ order, onReject, onAssign }: { order: Order; onReject: () => void; onAssign: () => void }) {
+/**
+ * The order's journey as one row per step. The backend logs several driver updates
+ * (assigned, picking up, on the way…), so each step keeps only its first entry.
+ * Steps that haven't happened yet are listed too, greyed out.
+ */
+function buildSteps(order: Order): Step[] {
+  const firstAt = (...statuses: OrderStatus[]) => order.timeline.find((t) => statuses.includes(t.status))?.timestamp;
+  const driver = order.driver_name ?? "Driver";
+  const flow: Array<{ status: OrderStatus[]; label: string; who: string }> = [
+    { status: ["confirming"], label: "New", who: "Customer" },
+    { status: ["accepted"], label: "Accepted", who: "Store" },
+    { status: ["preparing"], label: "Preparing", who: "Store" },
+    { status: ["ready"], label: "Ready", who: "Store" },
+    ...(isPickup(order)
+      ? [{ status: ["completed", "delivered"] as OrderStatus[], label: "Picked up", who: "Customer" }]
+      : [
+          { status: ["picked_up"] as OrderStatus[], label: "On the way", who: driver },
+          { status: ["delivered", "completed"] as OrderStatus[], label: "Delivered", who: driver },
+        ]),
+  ];
+  // How far the order has got, even if a step was never logged.
+  const reached = flow.findIndex((f) => f.status.includes(order.status));
+  const steps = flow.map((f, i) => {
+    const time = firstAt(...f.status);
+    return { label: f.label, time, who: f.who, done: !!time || (reached >= 0 && i <= reached) };
+  });
+  if (order.status === "cancelled" || order.status === "rejected") {
+    // A stopped order shows what happened, then why it ended.
+    const end = order.timeline.find((t) => t.status === order.status);
+    return [...steps.filter((x) => x.done), { label: statusLabel(order.status), time: end?.timestamp, who: end?.actor_type === "store" ? "Store" : end?.actor_type === "customer" ? "Customer" : "Diyaar", done: true }];
+  }
+  return steps;
+}
+
+/** The next step for the store. Diyaar assigns drivers, so delivery orders end at "ready". */
+function ActionBar({ order }: { order: Order }) {
   const update = useUpdateOrderStatus();
   const run = (status: OrderStatus) => {
     haptic.press();
-    // Delivery orders go straight to picking a driver once they're ready.
-    update.mutate({ id: order.name, status }, { onSuccess: (o) => status === "ready" && !isPickup(o) && onAssign() });
+    update.mutate({ id: order.name, status });
   };
   let content: React.ReactNode = null;
   if (order.status === "confirming")
     content = (
-      <>
-        <Button outline large className="flex-1 !border-[#ff3b30]/40 !text-[#ff3b30]" onClick={onReject}>
-          Reject
-        </Button>
-        <Button large className="flex-[2]" disabled={update.isPending} onClick={() => run("accepted")}>
-          Accept order
-        </Button>
-      </>
+      <Button large colors={BRAND_BUTTON} disabled={update.isPending} onClick={() => run("accepted")}>
+        Accept order
+      </Button>
     );
   else if (order.status === "accepted")
     content = (
-      <Button large disabled={update.isPending} onClick={() => run("preparing")}>
+      <Button large colors={BRAND_BUTTON} disabled={update.isPending} onClick={() => run("preparing")}>
         Start cooking
       </Button>
     );
@@ -79,14 +83,8 @@ function ActionBar({ order, onReject, onAssign }: { order: Order; onReject: () =
     );
   else if (order.status === "ready" && isPickup(order))
     content = (
-      <Button large disabled={update.isPending} onClick={() => run("completed")}>
+      <Button large colors={BRAND_BUTTON} disabled={update.isPending} onClick={() => run("completed")}>
         Picked up by customer
-      </Button>
-    );
-  else if (order.status === "ready" && !order.driver)
-    content = (
-      <Button large className="!bg-[#1a9d4b]" onClick={onAssign}>
-        <UserPlus className="mr-1.5 h-5 w-5" /> Assign driver
       </Button>
     );
   if (!content) return null;
@@ -100,8 +98,6 @@ function ActionBar({ order, onReject, onAssign }: { order: Order; onReject: () =
 export default function OrderDetailScreen() {
   const { id } = useParams();
   const { data: order, isLoading, error, refetch } = useOrder(id ?? null);
-  const [rejecting, setRejecting] = useState(false);
-  const [assigning, setAssigning] = useState(false);
 
   return (
     <Screen title={id} subtitle={order ? statusLabel(order.status) : undefined} back footer={order && <div className="h-24" />}>
@@ -145,7 +141,7 @@ export default function OrderDetailScreen() {
           <BlockTitle>Customer</BlockTitle>
           <List strong inset dividers>
             <ListItem media={<IconTile icon={User} className="bg-[#007aff]" />} title={order.customer_name} />
-            <ListItem link href={`tel:${order.customer_phone}`} media={<IconTile icon={Phone} className="bg-[#34c759]" />} title={order.customer_phone} after="Call" />
+            {order.customer_phone && <ListItem link href={`tel:${order.customer_phone}`} media={<IconTile icon={Phone} className="bg-[#34c759]" />} title={order.customer_phone} after="Call" />}
             {isPickup(order) ? (
               <ListItem media={<IconTile icon={Store} className="bg-[#5856d6]" />} title="Collects from your store" />
             ) : (
@@ -158,8 +154,7 @@ export default function OrderDetailScreen() {
             <>
               <BlockTitle>Driver</BlockTitle>
               <List strong inset dividers>
-                <ListItem link href={`tel:${order.driver_phone}`} media={<IconTile icon={Bike} className="bg-primary" />} title={order.driver_name} after="Call" />
-                {order.status === "ready" && <ListItem link media={<IconTile icon={UserPlus} className="bg-[#1a9d4b]" />} title="Change driver" onClick={() => setAssigning(true)} />}
+                <ListItem link href={`tel:${order.driver_phone}`} media={<IconTile icon={Bike} className="bg-primary text-primary-foreground" />} title={order.driver_name} after="Call" />
               </List>
             </>
           )}
@@ -171,28 +166,35 @@ export default function OrderDetailScreen() {
           <BlockTitle>Timeline</BlockTitle>
           <List strong inset>
             <div className="px-4 py-3">
-              {order.timeline.map((t, i) => {
-                const last = i === order.timeline.length - 1;
-                return (
-                  <div key={i} className="relative flex gap-3 pb-4 last:pb-0">
-                    {!last && <span className="absolute left-[5px] top-4 h-full w-0.5 bg-black/10 dark:bg-white/15" />}
-                    <span className={cn("relative mt-1.5 h-3 w-3 shrink-0 rounded-full", last ? "bg-primary ring-4 ring-primary/20" : "bg-black/20 dark:bg-white/30")} />
-                    <div>
-                      <p className="text-[15px] font-medium">{statusLabel(t.status)}</p>
-                      <p className="text-[13px] capitalize text-black/50 dark:text-white/50">
-                        {formatTime(t.timestamp)} · {t.actor_type}
-                        {t.note ? ` · ${t.note}` : ""}
-                      </p>
+              {(() => {
+                const steps = buildSteps(order);
+                const current = steps.map((x) => x.done).lastIndexOf(true);
+                return steps.map((st, i) => {
+                  const last = i === steps.length - 1;
+                  const now = i === current;
+                  return (
+                    <div key={st.label} className="relative flex gap-3 pb-4 last:pb-0">
+                      {!last && <span className={cn("absolute left-[5px] top-4 h-full w-0.5", i < current ? "bg-primary/40" : "bg-black/10 dark:bg-white/15")} />}
+                      <span
+                        className={cn(
+                          "relative mt-1.5 h-3 w-3 shrink-0 rounded-full",
+                          now ? "bg-primary ring-4 ring-primary/20" : st.done ? "bg-primary/50" : "border-2 border-black/15 bg-white dark:border-white/20 dark:bg-transparent",
+                        )}
+                      />
+                      <div>
+                        <p className={cn("text-[15px] font-medium", !st.done && "text-black/35 dark:text-white/35")}>{st.label}</p>
+                        <p className={cn("text-[13px]", st.done ? "text-black/50 dark:text-white/50" : "text-black/30 dark:text-white/30")}>
+                          {st.time ? `${formatTime(st.time)} · ${st.who}` : st.done ? st.who : st.who === "Driver" ? "Waiting for a driver" : st.who}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
             </div>
           </List>
 
-          <ActionBar order={order} onReject={() => setRejecting(true)} onAssign={() => setAssigning(true)} />
-              <AssignDriverSheet order={assigning ? order : null} onClose={() => setAssigning(false)} />
-          <RejectSheet order={rejecting ? order : null} onClose={() => setRejecting(false)} />
+          <ActionBar order={order} />
         </>
       )}
     </Screen>

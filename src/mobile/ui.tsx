@@ -1,6 +1,6 @@
 /**
  * Mobile building blocks shared by every mobile screen.
- * Built on Konsta UI so they render as iOS or Material depending on the device.
+ * Built on Konsta UI with the iOS theme on every device (see mobileTheme in MobileApp).
  */
 
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -9,7 +9,9 @@ import { useNavigate } from "react-router-dom";
 import { Actions as KActions, ActionsButton, Block, Link as KLink, Navbar, NavbarBackLink, Page, Preloader, Searchbar, Sheet as KSheet, Toolbar, useTheme } from "konsta/react";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, RotateCw, X } from "lucide-react";
+import { NoInternet } from "@/components/shared/NoInternet";
 import { haptic } from "@/lib/native";
+import { isConnectionError } from "@/lib/network";
 import { cn } from "@/lib/utils";
 
 export const useIsIos = () => useTheme() === "ios";
@@ -61,7 +63,7 @@ export function Screen({ title, subtitle, back, right, subnavbar, tabbar, onRefr
       )}
       {onRefresh ? <PullToRefresh onRefresh={onRefresh}>{children}</PullToRefresh> : children}
       {footer}
-      <div className={tabbar ? "h-[calc(9rem+env(safe-area-inset-bottom))]" : "h-[calc(1.5rem+env(safe-area-inset-bottom))]"} />
+      <div className={tabbar ? "h-[calc(5rem+env(safe-area-inset-bottom))]" : "h-[calc(1.5rem+env(safe-area-inset-bottom))]"} />
     </Page>
   );
 }
@@ -129,7 +131,10 @@ export function IconTile({ icon: Icon, className, size = "md" }: { icon: LucideI
 /** Blinkit-style flat card: white, thin border, almost no shadow. */
 export const CARD = "rounded-xl border border-black/[0.06] bg-white dark:border-white/10 dark:bg-[#1c1c1d]";
 
-export const BRAND = "#219186";
+export const BRAND = "#00E784";
+
+/** Konsta filled buttons default to white text; on the brand green it needs the deep teal. */
+export const BRAND_BUTTON = { fillTextIos: "text-primary-foreground", fillTextMaterial: "text-primary-foreground" };
 
 export function SectionTitle({ children, action, onAction }: { children: ReactNode; action?: string; onAction?: () => void }) {
   return (
@@ -189,6 +194,8 @@ export function Empty({ icon: Icon, title, text, action }: { icon: LucideIcon; t
 }
 
 export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  // No answer from the server: show the connection page, not a technical message.
+  if (isConnectionError(error)) return <NoInternet offline={!navigator.onLine} onRetry={onRetry} className="min-h-[50dvh] py-10" />;
   return (
     <Empty
       icon={AlertTriangle}
@@ -224,7 +231,7 @@ export function ChipBar<T extends string>({ value, onChange, items }: { value: T
             )}
           >
             {it.label}
-            {!!it.count && <span className={cn("tabular rounded-md px-1.5 text-[11px] leading-[18px]", active ? "bg-primary text-white" : "bg-black/[0.07] dark:bg-white/15")}>{it.count}</span>}
+            {!!it.count && <span className={cn("tabular rounded-md px-1.5 text-[11px] leading-[18px]", active ? "bg-primary text-primary-foreground" : "bg-black/[0.07] dark:bg-white/15")}>{it.count}</span>}
           </button>
         );
       })}
@@ -233,7 +240,7 @@ export function ChipBar<T extends string>({ value, onChange, items }: { value: T
 }
 
 /** Thumbnail for products (photo or coloured initials). */
-const THUMB = ["bg-[#34c759]", "bg-[#ff9500]", "bg-[#5856d6]", "bg-[#ff2d55]", "bg-[#007aff]", "bg-[#219186]"];
+const THUMB = ["bg-[#34c759]", "bg-[#ff9500]", "bg-[#5856d6]", "bg-[#ff2d55]", "bg-[#007aff]", "bg-[#00231F]"];
 export function Thumb({ id, label, image, className }: { id: string; label: string; image?: string; className?: string }) {
   if (image) return <img src={image} alt="" className={cn("h-12 w-12 rounded-xl object-cover", className)} />;
   const color = THUMB[id.charCodeAt(id.length - 1) % THUMB.length];
@@ -366,11 +373,26 @@ export const categoryLook = (name: string): [RegExp, string, string] => CATEGORY
 
 /** Product picture: the photo when there is one, otherwise the category emoji on a soft tile. */
 export function ProductArt({ category, image, className, emojiClassName }: { category: string; image?: string; className?: string; emojiClassName?: string }) {
-  if (image) return <img src={image} alt="" className={cn("object-cover", className)} />;
+  // The category emoji shows until the photo arrives (and stays if it fails), so a slow
+  // connection never leaves a blank tile. Off-screen photos wait until they're scrolled to.
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [, emoji, tint] = categoryLook(category);
+  const photo = image && failed !== image ? image : null;
   return (
-    <span className={cn("flex items-center justify-center", tint, className)}>
-      <span className={cn("drop-shadow-sm", emojiClassName)}>{emoji}</span>
+    <span className={cn("relative flex items-center justify-center overflow-hidden", tint, className)}>
+      {loaded !== photo && <span className={cn("drop-shadow-sm", emojiClassName)}>{emoji}</span>}
+      {photo && (
+        <img
+          src={photo}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(photo)}
+          onError={() => setFailed(photo)}
+          className={cn("absolute inset-0 h-full w-full object-cover transition-opacity duration-200", loaded === photo ? "opacity-100" : "opacity-0")}
+        />
+      )}
     </span>
   );
 }
