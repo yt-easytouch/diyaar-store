@@ -37,6 +37,11 @@ const config: CapacitorConfig = {
     CapacitorHttp: {
       enabled: true,
     },
+    // Updates are driven by src/hooks/useAppUpdater.ts against updates-apps.yool.tech, not Capgo Cloud.
+    CapacitorUpdater: {
+      autoUpdate: false,
+      statsUrl: "",
+    },
   },
 };
 

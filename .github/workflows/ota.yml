@@ -1,0 +1,84 @@
+name: OTA
+
+# Every push to develop ships a live update to the test channel.
+# Live (everyone) is published by a manual run with channel live, or by npm run ota:publish.
+on:
+  push:
+    branches: [develop]
+    paths-ignore:
+      - 'ios/**'
+      - 'android/**'
+      - '**.md'
+      - '.github/**'
+  # Manual run: choose the channel. Pushes always go to test; publishing to live
+  # is a deliberate act, so it never happens automatically from a branch push.
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Channel to publish to
+        type: choice
+        options: [test, live]
+        default: test
+
+concurrency:
+  group: ota-${{ inputs.channel || 'test' }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build bundle
+        # Config comes from the committed .env.production; only the channel differs
+        # here, and a process.env VITE_ var overrides the file.
+        # version:sync only fans the committed version out to the files a build
+        # reads — it never invents a new versionCode. Bump it with
+        # `npm run version:set <x.y.z>` in the commit you want to publish.
+        env:
+          VITE_UPDATE_CHANNEL: ${{ inputs.channel || 'test' }}
+        run: |
+          npm run version:sync
+          npm run build
+
+      - name: Publish to the update server
+        # The commit message goes through the environment, never inlined into the
+        # script: a message containing a quote would otherwise break the shell
+        # quoting, and anything after it would run as a command on the runner.
+        env:
+          NOTES: ${{ github.event.head_commit.message || format('Manual {0} publish', inputs.channel) }}
+        run: |
+          # index.html must sit at the zip root — that is what capgo unpacks.
+          cd dist && zip -qr ../bundle.zip . && cd ..
+
+          VERSION_CODE=$(node scripts/version-code.mjs)
+          VERSION_NAME=$(node scripts/version-code.mjs versionName)
+          MIN_NATIVE=$(node scripts/version-code.mjs minNativeVersion)
+
+          curl -fsS -X POST "${{ secrets.UPDATE_SERVER_URL }}/api/upload" \
+            -H "Authorization: Bearer ${{ secrets.UPDATE_UPLOAD_TOKEN }}" \
+            -F "package_id=so.diyaar.business" \
+            -F "channel=${{ inputs.channel || 'test' }}" \
+            -F "type=ota" \
+            -F "platform=all" \
+            -F "version_name=$VERSION_NAME" \
+            -F "version_code=$VERSION_CODE" \
+            -F "min_native_version=$MIN_NATIVE" \
+            --form-string "notes=$NOTES" \
+            -F "file=@bundle.zip" | tee upload.json
+
+      - name: Summary
+        run: |
+          echo "### OTA published to **${{ inputs.channel || 'test' }}**" >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat upload.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY

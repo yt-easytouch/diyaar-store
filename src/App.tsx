@@ -14,6 +14,8 @@ import { LaunchScreen } from "@/components/shared/LaunchScreen";
 import { NoInternet } from "@/components/shared/NoInternet";
 import { hideSplash, setStatusBarTheme } from "@/lib/native";
 import { useOnline } from "@/lib/network";
+import { useAppUpdater } from "@/hooks/useAppUpdater";
+import { OtaUpdateSheet, StoreUpdateSheet } from "@/components/shared/UpdateSheet";
 
 const MobileApp = lazy(() => import("@/mobile/MobileApp"));
 
@@ -108,6 +110,19 @@ function OfflinePage() {
   );
 }
 
+/**
+ * Live and store update sheets. Mounting this tells the updater the bundle started fine;
+ * a bundle that crashes before then is rolled back at the next launch.
+ */
+function AppUpdates() {
+  const [rendered, setRendered] = useState(false);
+  useEffect(() => setRendered(true), []);
+  const { ota, nativeUpdate } = useAppUpdater(rendered);
+  if (ota) return <OtaUpdateSheet key={ota.timestamp} update={ota} />;
+  if (nativeUpdate) return <StoreUpdateSheet update={nativeUpdate} />;
+  return null;
+}
+
 function ProtectedRoutes() {
   const { status } = useAuth();
   if (status === "loading") return <FullScreenLoader />;
@@ -151,6 +166,7 @@ export default function App() {
           </BrowserRouter>
           <AppToaster />
           <OfflinePage />
+          <AppUpdates />
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

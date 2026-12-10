@@ -1,7 +1,7 @@
 {
   "name": "diyaar-portal",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,7 +12,11 @@
     "ios": "npm run build && npx cap sync ios && npx cap open ios",
     "android": "npm run build && npx cap sync android && npx cap open android",
     "brand": "node scripts/brand-assets.mjs && npm run assets",
-    "assets": "npx capacitor-assets generate --ios --android --iconBackgroundColor '#00231F' --iconBackgroundColorDark '#00231F' --splashBackgroundColor '#00231F' --splashBackgroundColorDark '#00231F'"
+    "assets": "npx capacitor-assets generate --ios --android --iconBackgroundColor '#00231F' --iconBackgroundColorDark '#00231F' --splashBackgroundColor '#00231F' --splashBackgroundColorDark '#00231F'",
+    "version:sync": "node scripts/sync-version.mjs",
+    "version:set": "bash scripts/set-version.sh",
+    "build:native": "npm run version:sync && npm run build && npx cap sync",
+    "ota:publish": "bash scripts/publish-ota.sh"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",
@@ -25,6 +29,7 @@
     "@capacitor/share": "^8.0.3",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
+    "@capgo/capacitor-updater": "^8.54.2",
     "@radix-ui/react-alert-dialog": "^1.1.14",
     "@radix-ui/react-avatar": "^1.1.10",
     "@radix-ui/react-checkbox": "^1.3.2",
