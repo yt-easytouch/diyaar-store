@@ -9,6 +9,7 @@ import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
 import { Keyboard } from "@capacitor/keyboard";
 import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import { APP_CONFIG } from "@/app-config";
 
 export const isNative = Capacitor.isNativePlatform();
 export const platform = Capacitor.getPlatform() as "ios" | "android" | "web";
@@ -31,15 +32,13 @@ export function setStatusBarTheme(dark: boolean) {
   if (platform === "android") safe(() => StatusBar.setOverlaysWebView({ overlay: true }));
 }
 
-/** "1.0 (1)" from the installed app on a device, or the package.json version in the browser. */
+/**
+ * "1.0.8 (3651218)": the version of the code that is running. After a live update this is the
+ * update's version; the installed APK / IPA (App.getInfo) keeps reporting the one it shipped with.
+ */
 export async function getAppVersion(): Promise<string> {
   if (!isNative) return __APP_VERSION__;
-  try {
-    const { version, build } = await App.getInfo();
-    return `${version} (${build})`;
-  } catch {
-    return __APP_VERSION__;
-  }
+  return `${APP_CONFIG.versionName} (${APP_CONFIG.versionCode})`;
 }
 
 export function hideSplash() {

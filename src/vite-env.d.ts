@@ -10,6 +10,9 @@ interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;
   readonly VITE_API_METHOD_PATH?: string;
   readonly VITE_API_TIMEOUT_MS?: string;
+  /** Update server; empty disables update checks. */
+  readonly VITE_UPDATE_SERVER_URL?: string;
+  readonly VITE_UPDATE_CHANNEL?: "test" | "live";
 }
 
 interface ImportMeta {
